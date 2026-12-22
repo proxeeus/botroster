@@ -4,7 +4,7 @@
  *
  * Slot layout (RoF2 numbering, matches character_inventory.slotid):
  *   0-22    Worn equipment  (0=Charm ... 22=Ammo)
- *   23-32   Main inventory / general slots (10 slots)
+ *   23-32   Main inventory / general slots (the Trilogy client only has 23-30)
  *   33      Cursor
  *   251-340 Bag contents. For general slot N, contents live at 251+10*(N-23) .. +9.
  *   2000-2023  Main bank slots (24 slots)
@@ -21,6 +21,7 @@ const SLOT_AMMO = 22;
 
 const SLOT_GENERAL_FIRST = 23;
 const SLOT_GENERAL_LAST  = 32;
+const SLOT_GENERAL_LAST_USABLE = 30; // the v29c client has 8 general slots: 31-32 never show in game
 const SLOT_CURSOR        = 33;
 
 const SLOT_BAG_BASE_INV   = 251;   // 23 -> 251..260, 24 -> 261..270, ...

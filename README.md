@@ -81,8 +81,10 @@ is loaded.
   spawns (log the character out or `^botspawn` again to see them). Move
   gear while the character is camped: a spawned bot still holds its old
   gear in memory, and the game would hand a returned gift out a second time.
-- Move items into or out of bags-inside-bags. The equip flow only handles
-  worn ↔ top-level bag slots. Move things around in-game first if needed.
+- Pick where a returned item lands. It takes the slot your own item just left,
+  else the first free main inventory slot, else the first free bag slot it
+  fits. Only slots the Trilogy client can show are used (8 main slots, 23-30);
+  with no room, the move is refused.
 - Touch coin, shared bank, augment sockets, or ornament graphics.
 - Anything for characters or bots that aren't owned by the logged-in account.
   Ownership is checked on every write.

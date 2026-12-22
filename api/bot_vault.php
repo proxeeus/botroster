@@ -30,7 +30,11 @@ const ITEM_TYPE_2H_BLUNT  = 4;
 const ITEM_TYPE_SHIELD    = 8;
 const ITEM_TYPE_2H_PIERCE = 35;
 const ITEM_TYPE_H2H       = 45;
+const ITEM_TYPE_ARROW     = 27;
 const ITEM_TYPE_AUGMENT   = 54;
+
+const ITEM_CLASS_BAG  = 1;
+const BAG_TYPE_QUIVER = 2;
 
 const SKILL_DUAL_WIELD = 22;
 
@@ -97,7 +101,7 @@ function require_vault(): void {
 function load_item(int $item_id): ?array {
     $stmt = db()->prepare(
         'SELECT id, Name, classes, races, slots, nodrop, itemtype, itemclass,
-                damage, delay, reqlevel, loregroup
+                damage, delay, reqlevel, loregroup, size
          FROM items WHERE id = :id LIMIT 1'
     );
     $stmt->execute([':id' => $item_id]);
@@ -231,17 +235,52 @@ function player_lore_conflict(PDO $pdo, int $cid, array $item, ?int $leaving_slo
     return (bool) $stmt->fetchColumn();
 }
 
-/** Free general slots 23-32 of the character, in order, locked. */
-function free_general_slots(PDO $pdo, int $cid): array {
+/** Whether $item may go into $bag (a player's container); null = not in a bag. */
+function item_fits_bag(array $item, ?array $bag): bool {
+    if ($bag === null) return true;
+    if ((int) $item['size'] > (int) $bag['bagsize']) return false;
+    return (int) $bag['bagtype'] !== BAG_TYPE_QUIVER || (int) $item['itemtype'] === ITEM_TYPE_ARROW;
+}
+
+/**
+ * Where items coming back to the character can go, best first, locked:
+ * the slot $src the player's own item is leaving, the free general slots, then
+ * the free slots inside the bags. Only slots the game client can show: not
+ * general 31-32, nor the contents of a bag there. A worn $src is left out, as
+ * the returning item may not fit it.
+ * Returns [ ['slot', 'exists' => row to overwrite, 'bag' => container|null] ].
+ */
+function player_return_slots(PDO $pdo, int $cid, ?int $src = null): array {
     $stmt = $pdo->prepare(
-        'SELECT slotid FROM inventory WHERE charid = :cid AND slotid BETWEEN 23 AND 32 FOR UPDATE'
+        'SELECT n.slotid, i.itemclass, i.bagslots, i.bagsize, i.bagtype
+         FROM inventory n LEFT JOIN items i ON i.id = n.itemid
+         WHERE n.charid = :cid FOR UPDATE'
     );
     $stmt->execute([':cid' => $cid]);
-    $taken = [];
-    foreach ($stmt->fetchAll() as $r) $taken[(int) $r['slotid']] = true;
-    $free = [];
-    for ($s = 23; $s <= 32; $s++) if (!isset($taken[$s])) $free[] = $s;
-    return $free;
+    $rows = [];
+    foreach ($stmt->fetchAll() as $r) $rows[(int) $r['slotid']] = $r;
+
+    $hidden = fn(?int $s) => $s !== null && $s > SLOT_GENERAL_LAST_USABLE && $s <= SLOT_GENERAL_LAST;
+
+    $out = [];
+    if ($src !== null && ($src < 0 || $src > SLOT_AMMO)) {
+        $parent = parent_slot($src);
+        if (!$hidden($src) && !$hidden($parent)) {
+            $out[] = ['slot' => $src, 'exists' => true, 'bag' => $parent !== null ? ($rows[$parent] ?? null) : null];
+        }
+    }
+    for ($s = SLOT_GENERAL_FIRST; $s <= SLOT_GENERAL_LAST_USABLE; $s++) {
+        if (!isset($rows[$s])) $out[] = ['slot' => $s, 'exists' => false, 'bag' => null];
+    }
+    for ($s = SLOT_GENERAL_FIRST; $s <= SLOT_GENERAL_LAST_USABLE; $s++) {
+        $bag = $rows[$s] ?? null;
+        if (!$bag || (int) $bag['itemclass'] !== ITEM_CLASS_BAG) continue;
+        $base = SLOT_BAG_BASE_INV + 10 * ($s - SLOT_GENERAL_FIRST);
+        for ($i = 0; $i < min(10, (int) $bag['bagslots']); $i++) {
+            if (!isset($rows[$base + $i])) $out[] = ['slot' => $base + $i, 'exists' => false, 'bag' => $bag];
+        }
+    }
+    return $out;
 }
 
 /** Writes a bot_inventories row (worn slot) as an INSERT or UPDATE. */
@@ -339,8 +378,9 @@ function inst_from_vault_row(array $r): array {
  * Takes the released worn items off the bot: owner gifts go back to the
  * owner (tag stripped) into $return_slots in order, bot-bound gear goes into
  * the vault. Returns [ ['slot', 'item_id', 'to' => 'owner'|'vault', 'player_slot'] ].
- * $return_slots: player slots to fill, each [slot, row_exists]; $leaving_slot:
- * a player slot whose item goes onto the bot in the same move.
+ * $return_slots: from player_return_slots(); each gift takes the first one it
+ * fits. $leaving_slot: a player slot whose item goes onto the bot in the same
+ * move.
  */
 function release_bot_slots(PDO $pdo, array $bot, int $cid, array $worn, array $release, array $return_slots, ?int $leaving_slot = null): array {
     $moves = [];
@@ -349,20 +389,35 @@ function release_bot_slots(PDO $pdo, array $bot, int $cid, array $worn, array $r
     $bound = array_values(array_diff($release, $gifts));
 
     if ($bound) require_vault();
-    if (count($gifts) > count($return_slots)) {
-        if ($pdo->inTransaction()) $pdo->rollBack();
-        fail(400, 'inventory_full', 'Your general inventory (slots 23-32) has no room for what comes back.');
+
+    // Every refusal comes before the first write: `inventory` is MyISAM, so a
+    // rollback would not take back an item already handed over.
+    $place = [];
+    foreach ($gifts as $s) {
+        $item_id = (int) $worn[$s]['item_id'];
+        $item = load_item($item_id);
+        $name = $item['Name'] ?? "item #$item_id";
+        if ($item && player_lore_conflict($pdo, $cid, $item, $leaving_slot)) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            fail(400, 'lore_conflict', "You already have $name, which is lore; it can't come back to you.");
+        }
+        foreach ($return_slots as $i => $ret) {
+            if ($item ? item_fits_bag($item, $ret['bag']) : $ret['bag'] === null) {
+                $place[$s] = $ret;
+                unset($return_slots[$i]);
+                break;
+            }
+        }
+        if (!isset($place[$s])) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            fail(400, 'inventory_full', "You have no free inventory or bag slot that can hold $name. Nothing was changed.");
+        }
     }
 
     foreach ($release as $s) {
         $inst = inst_from_bot_row($worn[$s]);
-        if (in_array($s, $gifts, true)) {
-            $item = load_item($inst['item_id']);
-            if ($item && player_lore_conflict($pdo, $cid, $item, $leaving_slot)) {
-                if ($pdo->inTransaction()) $pdo->rollBack();
-                fail(400, 'lore_conflict', "You already have {$item['Name']}, which is lore; it can't come back to you.");
-            }
-            [$ps, $exists] = array_shift($return_slots);
+        if (isset($place[$s])) {
+            ['slot' => $ps, 'exists' => $exists] = $place[$s];
             $inst['custom_data'] = clear_owner_gift($inst['custom_data']);
             put_player_item($pdo, $cid, $ps, $inst, $exists);
             $moves[] = ['slot' => $s, 'item_id' => $inst['item_id'], 'to' => 'owner', 'player_slot' => $ps];
