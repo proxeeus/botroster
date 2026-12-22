@@ -649,6 +649,7 @@ h3 {
     padding-bottom: 4px;
     margin-bottom: 6px;
 }
+.tooltip .t-flags { color: #e8d9b0; font-size: 0.75rem; letter-spacing: 0.5px; margin-bottom: 2px; }
 .tooltip .t-line { color: #d2b988; font-size: 0.8rem; }
 .tooltip .t-effect { color: #9fd0a0; font-size: 0.8rem; margin-top: 2px; }
 .tooltip .t-restrict { color: #e0a870; font-size: 0.75rem; margin-top: 4px; font-style: italic; }

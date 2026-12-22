@@ -994,26 +994,7 @@ function spellComparator(mode) {
 const tooltipEl = document.getElementById('tooltip');
 function showTooltip(ev, item, bot = null) {
     const iconHtml = itemIconHtml(item);
-    const lines = [];
-    if (item.itemtype != null) lines.push(`Type ${item.itemtype}`);
-    if (+item.ac)     lines.push(`AC ${item.ac}`);
-    if (+item.hp)     lines.push(`HP ${item.hp}`);
-    if (+item.mana)   lines.push(`Mana ${item.mana}`);
-    if (+item.damage) lines.push(`Dmg ${item.damage} / Delay ${item.delay || 0}`);
-    if (+item.haste)  lines.push(`Haste +${item.haste}%`);
-    if (+item.nodrop === 0) lines.push('NO DROP');
-    const effects = itemEffectLines(item);
-
-    // Slot summary from bitmask.
-    const slotBits = +item.slots;
-    const slotNames = [];
-    for (let i = 0; i <= 22; i++) {
-        if (slotBits & (1 << i)) slotNames.push(EQUIP_LABEL[i] || ('slot' + i));
-    }
-
-    // Class + race restriction summary.
-    const cls = classesFromMask(+item.classes);
-    const races = racesFromMask(+item.races);
+    const body = itemWindowLines(item);
 
     let botWarning = '';
     if (bot) {
@@ -1025,16 +1006,107 @@ function showTooltip(ev, item, bot = null) {
     tooltipEl.innerHTML = `
         ${iconHtml ? `<div class="t-icon-row">${iconHtml}<span class="t-name">${escapeHtml(item.Name)}</span></div>`
                    : `<span class="t-name">${escapeHtml(item.Name)}</span>`}
-        ${lines.length ? `<div class="t-line">${lines.join(' · ')}</div>` : ''}
-        ${effects.map(e => `<div class="t-effect">${escapeHtml(e)}</div>`).join('')}
-        ${slotNames.length ? `<div class="t-line">Slots: ${slotNames.join(', ')}</div>` : ''}
-        ${cls.length ? `<div class="t-restrict">Classes: ${cls.join(', ')}</div>` : ''}
-        ${races.length ? `<div class="t-restrict">Races: ${races.join(', ')}</div>` : ''}
+        ${body.map(([cls, text]) => `<div class="${cls}">${escapeHtml(text)}</div>`).join('')}
         ${botWarning ? `<div class="t-warn">${botWarning}</div>` : ''}
     `;
     tooltipEl.classList.remove('hidden');
     positionTooltip(ev);
     document.addEventListener('mousemove', positionTooltip);
+}
+
+// The item window, line by line, as the 2001 client (and the P99 wiki's item
+// box) lays it out:
+//   MAGIC ITEM LORE ITEM NO DROP / Slot / Skill + Atk Delay / DMG + AC /
+//   stats + HP + MANA / SV resists / Effect / WT + Size / Class / Race
+// plus a line for the columns the server applies (Mob::AddItemBonuses) that
+// that window never showed: Attack, HP Regen, Damage Shield... This database
+// often stores a classic worn spell that way (Aura of Battle = regen 2 +
+// attack 10), so this line is the only place those bonuses show.
+// Returns [cssClass, text] pairs.
+function itemWindowLines(item) {
+    const out = [];
+    const line = (cls, parts) => { parts = parts.filter(Boolean); if (parts.length) out.push([cls, parts.join(' ')]); };
+    const signed = v => (v > 0 ? '+' : '') + v;
+    const stat = (label, v) => (+v ? `${label}: ${signed(+v)}` : '');
+
+    line('t-flags', [
+        +item.magic ? 'MAGIC ITEM' : '',
+        +item.loregroup ? 'LORE ITEM' : '',
+        +item.nodrop === 0 ? 'NO DROP' : '',
+        +item.norent === 0 ? 'NO RENT' : '',
+    ]);
+
+    const slotBits = +item.slots;
+    const slotNames = [];
+    for (let i = 0; i <= 22; i++) {
+        if (slotBits & (1 << i)) slotNames.push((EQUIP_LABEL[i] || ('slot' + i)).toUpperCase());
+    }
+    if (slotNames.length) line('t-line', [`Slot: ${slotNames.join(' ')}`]);
+
+    const skill = WEAPON_SKILL_LABEL[+item.itemtype];
+    if (skill && (+item.damage || +item.delay)) {
+        line('t-line', [`Skill: ${skill}`, +item.delay ? `Atk Delay: ${item.delay}` : '',
+                        +item.range ? `Range: ${item.range}` : '']);
+    }
+
+    const elem = +item.elemdmgamt ? `${ELEMENT_LABEL[+item.elemdmgtype] || 'Elemental'} DMG: ${item.elemdmgamt}` : '';
+    const bane = +item.banedmgamt
+        ? `Bane DMG: ${BODY_TYPE_LABEL[+item.banedmgbody] || ('body type ' + item.banedmgbody)} ${signed(+item.banedmgamt)}` : '';
+    const baneRace = +item.banedmgraceamt
+        ? `Bane DMG: ${raceName(+item.banedmgrace)} ${signed(+item.banedmgraceamt)}` : '';
+    line('t-line', [+item.damage ? `DMG: ${item.damage}` : '', elem, bane, baneRace,
+                    +item.backstabdmg ? `Backstab DMG: ${item.backstabdmg}` : '',
+                    +item.ac ? `AC: ${item.ac}` : '']);
+
+    line('t-line', [stat('STR', item.astr), stat('STA', item.asta), stat('AGI', item.aagi),
+                    stat('DEX', item.adex), stat('WIS', item.awis), stat('INT', item.aint),
+                    stat('CHA', item.acha), stat('HP', item.hp), stat('MANA', item.mana),
+                    stat('END', item.endur)]);
+
+    line('t-line', [stat('SV FIRE', item.fr), stat('SV DISEASE', item.dr), stat('SV COLD', item.cr),
+                    stat('SV MAGIC', item.mr), stat('SV POISON', item.pr),
+                    stat('SV CORRUPTION', item.svcorruption)]);
+
+    line('t-effect', [+item.haste ? `Haste: +${item.haste}%` : '',
+                      stat('Attack', item.attack), stat('HP Regen', item.regen),
+                      stat('Mana Regen', item.manaregen), stat('End Regen', item.enduranceregen),
+                      stat('Damage Shield', item.damageshield), stat('Spell Shield', item.spellshield),
+                      stat('Shielding', item.shielding), stat('DoT Shielding', item.dotshielding),
+                      stat('Avoidance', item.avoidance), stat('Accuracy', item.accuracy),
+                      stat('Stun Resist', item.stunresist), stat('Strikethrough', item.strikethrough),
+                      stat('Combat Effects', item.combateffects), stat('Heal Amount', item.healamt),
+                      stat('Spell Damage', item.spelldmg), stat('Clairvoyance', item.clairvoyance),
+                      stat('DS Mitigation', item.dsmitigation)]);
+
+    if (+item.skillmodvalue) {
+        line('t-effect', [`Skill Mod: ${SKILL_LABEL[+item.skillmodtype] || ('skill ' + item.skillmodtype)} ${signed(+item.skillmodvalue)}%`]);
+    }
+    if (+item.extradmgamt) {
+        line('t-effect', [`${SKILL_LABEL[+item.extradmgskill] || ('skill ' + item.extradmgskill)} DMG: ${signed(+item.extradmgamt)}`]);
+    }
+    // bardvalue is in tenths: 10 = no change, 18 = 180% (Mob::GetInstrumentMod).
+    if (+item.bardvalue && INSTRUMENT_LABEL[+item.bardtype]) {
+        line('t-effect', [`${INSTRUMENT_LABEL[+item.bardtype]}: ${item.bardvalue * 10}%`]);
+    }
+
+    for (const e of itemEffectLines(item)) out.push(['t-effect', e]);
+
+    if (+item.bagslots) {
+        line('t-line', [+item.bagwr ? `Weight Reduction: ${item.bagwr}%` : '',
+                        `Capacity: ${item.bagslots}`,
+                        `Size Capacity: ${SIZE_LABEL[+item.bagsize] || item.bagsize}`]);
+    }
+    line('t-line', [`WT: ${(+item.weight / 10).toFixed(1)}`, `Size: ${SIZE_LABEL[+item.size] || item.size}`]);
+    line('t-line', [+item.reqlevel ? `Required level: ${item.reqlevel}` : '',
+                    +item.reclevel ? `Recommended level: ${item.reclevel}` : '']);
+
+    const cls = classesFromMask(+item.classes);
+    const races = racesFromMask(+item.races);
+    const deities = deitiesFromMask(+item.deity);
+    if (cls.length) line('t-restrict', [`Class: ${cls.join(' ')}`]);
+    if (races.length) line('t-restrict', [`Race: ${races.join(' ')}`]);
+    if (deities.length) line('t-restrict', [`Deity: ${deities.join(', ')}`]);
+    return out;
 }
 // "Effect: X (Worn)" etc., as the item window words them. Ids are spell ids;
 // the API resolves the names (worn_name, click_name, ...).
@@ -1060,6 +1132,9 @@ function itemEffectLines(item) {
     }
     if (+item.focuseffect > 0) {
         out.push(`Focus: ${name(item.focuseffect, item.focus_name)}`);
+    }
+    if (+item.scrolleffect > 0) {
+        out.push(`Spell: ${name(item.scrolleffect, item.scroll_name)}`);
     }
     return out;
 }
@@ -1094,10 +1169,13 @@ const CLASS_NAMES = {
     9:'Rog', 10:'Sha', 11:'Nec', 12:'Wiz', 13:'Mag', 14:'Enc', 15:'Bst', 16:'Ber',
 };
 function className(c) { return CLASS_NAMES[c] || ('Class' + c); }
+// The item window's own abbreviations ("Class: WAR CLR PAL", "Race: ALL").
+const ITEM_CLASS_ABBR = ['WAR','CLR','PAL','RNG','SHD','DRU','MNK','BRD',
+                         'ROG','SHM','NEC','WIZ','MAG','ENC','BST','BER'];
 function classesFromMask(m) {
     const out = [];
-    for (let i = 0; i < 16; i++) if (m & (1 << i)) out.push(CLASS_NAMES[i + 1]);
-    return out.length === 16 ? ['All'] : out;
+    for (let i = 0; i < 16; i++) if (m & (1 << i)) out.push(ITEM_CLASS_ABBR[i]);
+    return out.length === 16 ? ['ALL'] : out;
 }
 
 const RACE_ORDER = [
@@ -1110,11 +1188,62 @@ function baseRaceBit(race) {
     const idx = RACE_ORDER.findIndex(x => x[0] === race);
     return idx >= 0 ? idx : null;
 }
+// Same bit order as RACE_ORDER.
+const ITEM_RACE_ABBR = ['HUM','BAR','ERU','ELF','HIE','DEF','HEF','DWF',
+                        'TRL','OGR','HFL','GNM','IKS','VAH','FRG','DRK'];
 function racesFromMask(m) {
     const out = [];
-    for (let i = 0; i < RACE_ORDER.length; i++) if (m & (1 << i)) out.push(RACE_ORDER[i][1]);
-    return out.length === RACE_ORDER.length ? ['All'] : out;
+    for (let i = 0; i < RACE_ORDER.length; i++) if (m & (1 << i)) out.push(ITEM_RACE_ABBR[i]);
+    return out.length === RACE_ORDER.length ? ['ALL'] : out;
 }
+// items.deity bits (common/deity.h Deity::Bitmask). Every bit set = no restriction.
+const DEITY_BITS = [
+    [1,'Agnostic'], [2,'Bertoxxulous'], [4,'Brell Serilis'], [8,'Cazic Thule'], [16,'Erollisi Marr'],
+    [32,'Bristlebane'], [64,'Innoruuk'], [128,'Karana'], [256,'Mithaniel Marr'],
+    [512,'Prexus'], [1024,'Quellious'], [2048,'Rallos Zek'], [4096,'Rodcet Nife'],
+    [8192,'Solusek Ro'], [16384,'The Tribunal'], [32768,'Tunare'], [65536,'Veeshan'],
+];
+function deitiesFromMask(m) {
+    const out = DEITY_BITS.filter(([bit]) => m & bit).map(([, n]) => n);
+    return out.length === DEITY_BITS.length ? [] : out;
+}
+
+// Item window labels. Weapon skills by itemtype (common/item_data.h ItemType).
+const WEAPON_SKILL_LABEL = {
+    0:'1H Slashing', 1:'2H Slashing', 2:'Piercing', 3:'1H Blunt', 4:'2H Blunt',
+    5:'Archery', 7:'Throwing', 19:'Throwing', 35:'2H Piercing', 45:'Hand to Hand',
+};
+const SIZE_LABEL = ['TINY', 'SMALL', 'MEDIUM', 'LARGE', 'GIANT'];
+// elemdmgtype is a resist type (common/spdat.h RESISTTYPE).
+const ELEMENT_LABEL = { 1:'Magic', 2:'Fire', 3:'Cold', 4:'Poison', 5:'Disease',
+                        6:'Chromatic', 7:'Prismatic', 8:'Physical', 9:'Corruption' };
+// banedmgbody (common/bodytypes.h).
+const BODY_TYPE_LABEL = {
+    1:'Humanoid', 2:'Lycanthrope', 3:'Undead', 4:'Giant', 5:'Construct', 6:'Extraplanar',
+    7:'Magical', 8:'Summoned Undead', 9:'Raid Giant', 10:'Raid Coldain', 12:'Vampire',
+    13:"Aten Ha Ra", 14:'Greater Akheva', 15:"Khati Sha", 16:'Seru', 17:'Grieg Veneficus',
+    18:"Draz Nurakk", 19:'Zek', 20:'Luggald', 21:'Animal', 22:'Insect', 23:'Monster',
+    24:'Summoned', 25:'Plant', 26:'Dragon', 27:'Summoned', 28:'Summoned', 29:'Dragon',
+    30:'Velious Dragon', 31:'Familiar', 32:'Dragon', 33:'Boxes', 34:'Muramite',
+};
+// bardtype (ItemType 23-26, 50 singing, 51 all).
+const INSTRUMENT_LABEL = { 23:'Wind Instruments', 24:'Stringed Instruments', 25:'Brass Instruments',
+                           26:'Percussion Instruments', 50:'Singing', 51:'All Instruments' };
+// skillmodtype / extradmgskill (common/skills.h SkillType).
+const SKILL_LABEL = [
+    '1H Blunt','1H Slashing','2H Blunt','2H Slashing','Abjuration','Alteration','Apply Poison',
+    'Archery','Backstab','Bind Wound','Bash','Block','Brass Instruments','Channeling',
+    'Conjuration','Defense','Disarm','Disarm Traps','Divination','Dodge','Double Attack',
+    'Dragon Punch','Dual Wield','Eagle Strike','Evocation','Feign Death','Flying Kick','Forage',
+    'Hand to Hand','Hide','Kick','Meditate','Mend','Offense','Parry','Pick Lock','Piercing',
+    'Riposte','Round Kick','Safe Fall','Sense Heading','Singing','Sneak','Specialize Abjuration',
+    'Specialize Alteration','Specialize Conjuration','Specialize Divination',
+    'Specialize Evocation','Pick Pockets','Stringed Instruments','Swimming','Throwing',
+    'Tiger Claw','Tracking','Wind Instruments','Fishing','Make Poison','Tinkering','Research',
+    'Alchemy','Baking','Tailoring','Sense Traps','Blacksmithing','Fletching','Brewing',
+    'Alcohol Tolerance','Begging','Jewelry Making','Pottery','Percussion Instruments',
+    'Intimidation','Berserking','Taunt',
+];
 
 // --- Small utils -------------------------------------------------------
 function escapeHtml(s) {
