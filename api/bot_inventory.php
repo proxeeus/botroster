@@ -129,11 +129,8 @@ if ($action === 'equip') {
         $release = slots_released($pdo, $worn, $item, $tgt);
         assert_no_bot_lore($pdo, $bot, $worn, $release, $item);
 
-        // Returning gifts take the freed source slot first -- unless it is a
-        // worn slot of yours, which the returning item may not fit.
-        $returns = [];
-        if ($src < 0 || $src > 22) $returns[] = [$src, true];
-        foreach (free_general_slots($pdo, $cid) as $free) $returns[] = [$free, false];
+        // Returning gifts take the freed source slot first.
+        $returns = player_return_slots($pdo, $cid, $src);
 
         $moves = release_bot_slots($pdo, $bot, $cid, $worn, $release, $returns, $src);
 
@@ -161,7 +158,7 @@ if ($action === 'equip') {
 
 if ($action === 'unequip') {
     // Take an item off the bot: an owner gift comes back to your first free
-    // general slot, bot-bound gear goes into the bot's vault.
+    // inventory or bag slot, bot-bound gear goes into the bot's vault.
     $tgt = (int) ($body['bot_slot'] ?? -1);
     if ($tgt < 0 || $tgt > 22) fail(400, 'bad_slot', 'bot_slot must be 0-22.');
 
@@ -173,7 +170,7 @@ if ($action === 'unequip') {
             fail(400, 'empty_slot', 'That equipment slot is empty.');
         }
 
-        $returns = array_map(fn($free) => [$free, false], free_general_slots($pdo, $cid));
+        $returns = player_return_slots($pdo, $cid);
         $moves = release_bot_slots($pdo, $bot, $cid, $worn, [$tgt], $returns);
 
         $pdo->commit();
@@ -219,7 +216,7 @@ if ($action === 'vault_equip') {
         $release = slots_released($pdo, $worn, $item, $tgt);
         assert_no_bot_lore($pdo, $bot, $worn, $release, $item);
 
-        $returns = array_map(fn($free) => [$free, false], free_general_slots($pdo, $cid));
+        $returns = player_return_slots($pdo, $cid);
         $moves = release_bot_slots($pdo, $bot, $cid, $worn, $release, $returns);
 
         $pdo->prepare('DELETE FROM bot_vault WHERE vault_id = :vid AND bot_id = :bid')
