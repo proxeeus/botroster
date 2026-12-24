@@ -62,9 +62,12 @@ function itemIconHtml(item, extraClass = '') {
 }
 
 // race+gender+face -> PNG in charbrowser's faces dir.
-// Falls back to face 1 if the requested face is out of range.
+// Barbarian faces carry the woad as woad * 10 + face (76 = woad 7, face 6), and
+// the server sends the client only the last digit, so do the same here.
+// charbrowser ships faces 1-8; anything outside is clamped to that range.
 function facePath(race, gender, face) {
-    const r = +race || 1, g = +gender || 0, f = +face || 1;
+    const r = +race || 1, g = +gender || 0;
+    const f = Math.min(Math.max((+face || 0) % 10, 1), 8);
     return `${CHARBROWSER_ROOT}/faces/race_${r}_gender_${g}_face_${f}.png`;
 }
 function classMonogramHtml(classId, extraClass = '') {
