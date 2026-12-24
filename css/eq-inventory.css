@@ -268,6 +268,65 @@
     image-rendering: pixelated;
 }
 
+/* --- Contracts: epic ring, roster words, header lines ----------------- */
+/* The ring sits outside the face: a faint track that fills with gold during
+   the errands, red while the bot waits for its player, whole gold when earned. */
+.epic-ring::after {
+    content: '';
+    position: absolute;
+    inset: -3px;
+    border-radius: 50%;
+    background: conic-gradient(var(--ring) var(--epic, 100%), rgba(60, 40, 20, 0.18) 0);
+    -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+            mask: radial-gradient(closest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+}
+.epic-ring { --ring: #c9922e; }
+.epic-ring.epic-ready,
+.epic-ring.epic-killed { --ring: var(--seal-red); }
+.epic-ring.epic-done { box-shadow: 0 0 6px 2px rgba(201, 146, 46, 0.55); }
+
+/* Below the pin and R badges, so it may use their column too. */
+.contract-note { font-style: italic; white-space: nowrap; margin-right: -46px; }
+.contract-note.ready,
+.contract-note.killed { color: var(--seal-red); }
+
+.epics-line { font-size: 0.75rem; margin: -6px 0 8px; }
+.epics-line:empty { display: none; }
+.epic-filter {
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+    text-decoration: underline dotted;
+    text-underline-offset: 2px;
+}
+.epic-filter:hover { color: var(--seal-red); }
+.epic-filter.active { color: var(--seal-red); font-weight: bold; text-decoration-style: solid; }
+
+.contract-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+    margin-top: 3px;
+    font-size: 0.85rem;
+    color: var(--ink-soft);
+}
+.contract-kind { font-variant: small-caps; letter-spacing: 1px; color: var(--gold-dk); }
+.contract-line.ready .contract-kind,
+.contract-line.killed .contract-kind { color: var(--seal-red); }
+.contract-item { color: var(--ink); cursor: help; }
+.errand-bar {
+    width: 90px;
+    height: 5px;
+    border-radius: 3px;
+    background: rgba(60, 40, 20, 0.18);
+    overflow: hidden;
+}
+.errand-bar > span { display: block; height: 100%; background: #c9922e; }
+
 /* --- Roster controls (search + sort) --------------------------------- */
 .roster-controls {
     display: flex;

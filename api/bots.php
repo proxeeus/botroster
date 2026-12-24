@@ -2,6 +2,8 @@
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/ownership.php';
 require_once __DIR__ . '/slots.php';
+require_once __DIR__ . '/items.php';
+require_once __DIR__ . '/bot_contracts.php';
 
 $s = require_auth();
 $cid = (int) ($s['character_id'] ?? 0);
@@ -21,7 +23,13 @@ $stmt = db()->prepare(
 );
 $stmt->execute([':cid' => $cid]);
 $rows = $stmt->fetchAll();
+$contracts = contracts_for_owner($cid, array_map('intval', array_column($rows, 'class', 'id')));
+$contract_items = [];
 foreach ($rows as &$r) {
+    $r['contracts'] = $contracts[(int) $r['id']] ?? [];
+    foreach ($r['contracts'] as $c) {
+        $contract_items = array_merge($contract_items, $c['item_ids'] ?? []);
+    }
     $r['class_name']     = class_name((int) $r['class']);
     $r['race_name']      = race_name((int) $r['race']);
     $r['in_raid_roster'] = (bool) $r['in_raid_roster'];
@@ -55,4 +63,8 @@ if ($raw !== false && $raw !== '') {
     ];
 }
 
-json_out(['bots' => $rows, 'tactics' => $tactics]);
+json_out([
+    'bots'           => $rows,
+    'tactics'        => $tactics,
+    'contract_items' => (object) fetch_items_by_id($contract_items),
+]);
