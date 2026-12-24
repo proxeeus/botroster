@@ -74,6 +74,16 @@ is loaded.
 - **Tactics line** — the character's saved `^tactics` overrides (main tank,
   CH chain, auto-pull), read from the `bot_tactics_<character id>` data
   bucket. Read-only: zones cache the bucket, so change it in game.
+- **Contracts** — how far each bot is with its class epic (`^epic`), the 10th
+  Coldain ring (`^ring`) and the last prayer shawl (`^shawl`). Read-only, and
+  worded like `^epic list`. A ring around the portrait fills with gold during
+  the epic's errands, is red while the bot waits for its fight or its turn-in,
+  and is whole and gold once the epic is earned. The *Epics* line counts them;
+  click a count to see only those bots. The bot's header has one line per
+  contract. Errand progress is worked out from when the bot was last saved in
+  the world, so a bot that is in the world can be up to five minutes ahead.
+  Bots that hold an epic without a contract count as earned. Without the
+  contract tables nothing is shown.
 
 ## What it does NOT do
 
@@ -101,7 +111,7 @@ cookie set by `login.php`.
 | `me.php` | GET | current auth + selected character |
 | `characters.php` | GET | list characters for this account |
 | `select_character.php` | POST | `{character_id}` → pin to session |
-| `bots.php` | GET | list bots owned by selected character |
+| `bots.php` | GET | list bots owned by selected character, with their contracts |
 | `player_inventory.php` | GET | selected character's `inventory` rows |
 | `bot_inventory.php` | GET, POST | GET: bot equipment + vault. POST: `{action: "equip"\|"unequip"\|"vault_equip", ...}` |
 | `roster.php` | GET, POST | `bot_raid_roster` (the `^raidcreate` list): `{bot_id, action: "add"\|"remove"}` |
@@ -122,6 +132,7 @@ botroster/
 │   ├── slots.php           EQ slot constants + class/race/slot validation
 │   ├── ownership.php       "does this belong to my account?" gate
 │   ├── bot_vault.php       owner gift vs bot-bound gear, equip rules
+│   ├── bot_contracts.php   epic, ring and shawl contracts (read-only)
 │   ├── config.example.php  template
 │   ├── config.php          real config (gitignored)
 │   └── *.php               one file per endpoint

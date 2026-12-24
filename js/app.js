@@ -34,6 +34,8 @@ const state = {
     favorites: new Set(),        // Set<bot_id> pinned for the current character
     collapsed_groups: new Set(), // Set<role_key> for user-collapsed sections
     raid_roster: new Set(),      // Set<bot_id> currently in the ^raidcreate roster
+    contract_items: {},          // item_id -> item row, for epics and other contract rewards
+    epic_filter: null,           // null | 'errands' | 'ready' | 'killed' | 'done'
 };
 
 // --- EQ visual helpers ------------------------------------------------
@@ -143,6 +145,106 @@ async function toggleRaidRoster(botId) {
         toast(e.message, 'error');
     }
 }
+// --- Contracts (^epic, ^ring, ^shawl) ---------------------------------
+// Read-only, worded like ^epic list. A bot works on its errands only while it
+// is camped; the API has already counted the time up to now.
+const CONTRACT_NAME = { epic: 'Epic', ring: '10th ring', shawl: 'Prayer shawl' };
+const EPIC_STATE_LABEL = { done: 'earned', errands: 'on errands', ready: 'awaiting a fight', killed: 'can finish' };
+
+function epicOf(bot) { return (bot.contracts || []).find(c => c.kind === 'epic') || null; }
+// Never 100: only the bot itself can say that its errands are over.
+function errandPercent(c) {
+    return c.total_seconds ? Math.min(99, Math.floor(100 * c.done_seconds / c.total_seconds)) : 99;
+}
+function errandsOver(c) { return c.done_seconds >= c.total_seconds; }
+
+function campedTime(seconds) {
+    const plural = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+    if (seconds < 7200) return plural(Math.ceil(seconds / 60), 'minute');
+    const hours = Math.ceil(seconds / 3600);
+    if (hours < 48) return plural(hours, 'hour');
+    return plural(Math.floor(hours / 24), 'day') + (hours % 24 ? ` ${plural(hours % 24, 'hour')}` : '');
+}
+
+function contractText(c) {
+    switch (c.state) {
+        case 'errands':
+            return errandsOver(c) ? 'errands done; call the bot in game to hear the rest'
+                : `on errands, ${errandPercent(c)}% done, about ${campedTime(c.total_seconds - c.done_seconds)} of camped time to go`;
+        case 'ready':
+            if (c.kind === 'ring') return 'needs its war: ^ring summon at Sentry Badain';
+            return c.boss ? `needs ${c.boss}, in ${c.zone}` + (c.summon ? ` (^${c.kind} summon)` : '') : 'waits for its fight';
+        case 'killed':
+            return c.turnin ? `can finish. Go to ${c.turnin}, then ^${c.kind} finish` : `can finish: ^${c.kind} finish`;
+        default:
+            return contractItems(c).map(i => i.Name).join(' and ') || 'earned';
+    }
+}
+function contractItems(c) {
+    return (c.item_ids || []).map(id => state.contract_items[id]).filter(Boolean);
+}
+
+// Roster row: a ring around the face that fills while the epic is earned...
+function epicRing(bot) {
+    const c = epicOf(bot);
+    if (!c) return { klass: '', attrs: '' };
+    // At least a sliver, so that a bot that has just left can be told from one without a contract.
+    const fill = c.state === 'errands' ? ` style="--epic: ${Math.max(5, errandPercent(c))}%"` : '';
+    return { klass: `epic-ring epic-${c.state}`, attrs: `${fill} title="${escapeHtml('Epic: ' + contractText(c))}"` };
+}
+// ...and a word on the first contract that is still open. Finished ones stay quiet.
+function contractNote(bot) {
+    const c = (bot.contracts || []).find(x => x.state !== 'done');
+    if (!c) return '';
+    const word = c.state === 'errands' ? (errandsOver(c) ? 'errands done' : `errands ${errandPercent(c)}%`)
+               : c.state === 'ready' ? 'awaiting a fight' : 'can finish';
+    const title = `${CONTRACT_NAME[c.kind]}: ${contractText(c)}`;
+    return `<div class="contract-note ${c.state}" title="${escapeHtml(title)}">${c.kind === 'epic' ? '' : c.kind + ': '}${word}</div>`;
+}
+
+// Bot header: one line per contract, rewards with their item window on hover.
+function renderContractLines(bot) {
+    const host = document.getElementById('bot-contracts');
+    host.innerHTML = '';
+    for (const c of bot.contracts || []) {
+        const items = c.state === 'done' ? contractItems(c) : [];
+        const div = document.createElement('div');
+        div.className = `contract-line ${c.state}`;
+        const bar = c.state === 'errands'
+            ? `<span class="errand-bar"><span style="width: ${errandPercent(c)}%"></span></span>` : '';
+        const text = items.length
+            ? items.map((i, n) => `<span class="contract-item" data-item="${n}">${escapeHtml(i.Name)}</span>`).join(' and ')
+            : escapeHtml(contractText(c));
+        div.innerHTML = `<span class="contract-kind">${CONTRACT_NAME[c.kind]}</span>${bar}<span>${text}</span>`;
+        div.querySelectorAll('.contract-item').forEach(el => {
+            el.addEventListener('mouseenter', (ev) => showTooltip(ev, items[+el.dataset.item]));
+            el.addEventListener('mouseleave', hideTooltip);
+        });
+        host.appendChild(div);
+    }
+}
+
+// "Epics: 14 earned · 6 on errands". Each count shows only those bots.
+function renderEpicsLine() {
+    const el = document.getElementById('epics-line');
+    const counts = {};
+    for (const b of state.bots) {
+        const c = epicOf(b);
+        if (c) counts[c.state] = (counts[c.state] || 0) + 1;
+    }
+    const parts = Object.keys(EPIC_STATE_LABEL).filter(k => counts[k]).map(k => {
+        const on = state.epic_filter === k;
+        return `<button class="epic-filter ${on ? 'active' : ''}" data-epic-filter="${k}" aria-pressed="${on}"
+                        title="${on ? 'Show every bot again' : 'Show only these bots'}">${counts[k]} ${EPIC_STATE_LABEL[k]}</button>`;
+    });
+    el.innerHTML = parts.length ? 'Epics: ' + parts.join(' · ') : '';
+}
+function toggleEpicFilter(key) {
+    state.epic_filter = state.epic_filter === key ? null : key;
+    renderEpicsLine();
+    renderBotGroups();
+}
+
 function toggleGroupCollapse(role) {
     if (state.collapsed_groups.has(role)) state.collapsed_groups.delete(role);
     else state.collapsed_groups.add(role);
@@ -150,12 +252,12 @@ function toggleGroupCollapse(role) {
     renderBotGroups();
 }
 
-function avatarHtml({ race, gender, face }, { self = false, klass = '' } = {}) {
+function avatarHtml({ race, gender, face }, { self = false, klass = '', attrs = '' } = {}) {
     const src = facePath(race, gender, face);
     // onerror falls back to a generic Human face if the specific PNG is missing
     // (e.g. bots with face 0 or Drakkin variants not shipped by charbrowser).
     return `
-        <span class="eq-avatar-stack ${self ? 'self' : ''} ${klass}">
+        <span class="eq-avatar-stack ${self ? 'self' : ''} ${klass}"${attrs}>
             <span class="avatar-face" style="background-image: url('${src}');"
                   onerror="this.style.backgroundImage='url(${CHARBROWSER_ROOT}/faces/race_1_gender_0_face_1.png)'"></span>
             <span class="avatar-frame"></span>
@@ -298,10 +400,12 @@ async function loadBots() {
     const empty = document.getElementById('bot-empty');
     groups.innerHTML = '<div class="dim" style="padding:12px;">Summoning roster…</div>';
     try {
-        const { bots, tactics } = await api('bots.php');
+        const { bots, tactics, contract_items } = await api('bots.php');
         state.bots = bots;
         state.tactics = tactics;
+        state.contract_items = contract_items || {};
         renderTacticsLine();
+        renderEpicsLine();
         if (!bots.length) {
             groups.innerHTML = '';
             empty.classList.remove('hidden');
@@ -352,10 +456,10 @@ function botRowHtml(b) {
                 <button class="roster-btn" data-action="roster" data-bot-id="${b.id}"
                         title="${inRoster ? 'Remove from raid roster (^raidcreate)' : 'Add to raid roster (^raidcreate)'}">R</button>
             </div>
-            ${avatarHtml(b)}
+            ${avatarHtml(b, epicRing(b))}
             <div class="bot-info">
                 <div class="bot-name">${classMonogramHtml(b.class)}<span>${escapeHtml(b.name)}</span></div>
-                <div class="bot-meta">Lv ${b.level} ${escapeHtml(b.race_name)}</div>
+                <div class="bot-meta">Lv ${b.level} ${escapeHtml(b.race_name)}${contractNote(b)}</div>
             </div>
         </li>`;
 }
@@ -377,11 +481,12 @@ function renderBotGroups() {
     const q = state.roster_search.trim().toLowerCase();
     const cmp = botComparator(state.roster_sort);
     // Apply search first, then bucket.
-    const matching = q ? state.bots.filter(b => b.name.toLowerCase().includes(q)) : state.bots;
+    const matching = state.bots.filter(b => (!q || b.name.toLowerCase().includes(q)) &&
+                                            (!state.epic_filter || epicOf(b)?.state === state.epic_filter));
     const raidCount = state.raid_roster.size;
     const raidBadge = raidCount ? ` · in raid ${raidCount}` : '';
     document.getElementById('roster-count').textContent =
-        (q ? `(${matching.length} / ${state.bots.length})` : `(${state.bots.length})`) + raidBadge;
+        (q || state.epic_filter ? `(${matching.length} / ${state.bots.length})` : `(${state.bots.length})`) + raidBadge;
 
     // Favorites section -- only bots that (a) are pinned and (b) pass the search.
     const favBots = matching.filter(b => state.favorites.has(b.id)).sort(cmp);
@@ -455,7 +560,9 @@ async function selectBot(b) {
         <div>
             <h2 id="bot-name">${escapeHtml(b.name)}</h2>
             <p class="dim" id="bot-subtitle">Level ${b.level} ${escapeHtml(b.race_name)} ${escapeHtml(b.class_name)}</p>
+            <div id="bot-contracts"></div>
         </div>`;
+    renderContractLines(b);
     setTab(state.active_tab);
 }
 
@@ -1290,10 +1397,13 @@ function resetSessionUi({ keepAccount = false } = {}) {
     state.favorites = new Set();
     state.collapsed_groups = new Set();
     state.raid_roster = new Set();
+    state.contract_items = {};
+    state.epic_filter = null;
     document.getElementById('bot-paperdoll').innerHTML = '';
     document.getElementById('bot-vault').innerHTML = '';
     document.getElementById('vault-count').textContent = '';
     document.getElementById('tactics-line').textContent = '';
+    document.getElementById('epics-line').textContent = '';
     document.getElementById('player-inventory').innerHTML = '';
     document.getElementById('spell-list').innerHTML = '';
     document.getElementById('bot-name').textContent = '--';
@@ -1333,6 +1443,7 @@ document.addEventListener('click', async (ev) => {
         state.active_inv_tab = t.dataset.inv;
         renderPlayerInventory();
     }
+    if (t.matches('[data-epic-filter]')) toggleEpicFilter(t.dataset.epicFilter);
     // Roster group collapse toggle.
     const groupHeader = t.closest('[data-action="toggle-group"]');
     if (groupHeader) {
