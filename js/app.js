@@ -35,7 +35,7 @@ const state = {
     collapsed_groups: new Set(), // Set<role_key> for user-collapsed sections
     raid_roster: new Set(),      // Set<bot_id> currently in the ^raidcreate roster
     contract_items: {},          // item_id -> item row, for epics and other contract rewards
-    epic_filter: null,           // null | 'errands' | 'ready' | 'killed' | 'done'
+    epic_filter: null,           // null | 'errands' | 'ready' | 'killed' | 'trip' | 'done'
 };
 
 // --- EQ visual helpers ------------------------------------------------
@@ -152,13 +152,15 @@ async function toggleRaidRoster(botId) {
 // Read-only, worded like ^epic list. A bot works on its errands only while it
 // is camped; the API has already counted the time up to now.
 const CONTRACT_NAME = { epic: 'Epic', ring: '10th ring', shawl: 'Prayer shawl' };
-const EPIC_STATE_LABEL = { done: 'earned', errands: 'on errands', ready: 'awaiting a fight', killed: 'can finish' };
+const EPIC_STATE_LABEL = { done: 'earned', errands: 'on errands', ready: 'awaiting a fight', killed: 'can finish', trip: 'away to finish' };
 
 function epicOf(bot) { return (bot.contracts || []).find(c => c.kind === 'epic') || null; }
 // Never 100: only the bot itself can say that its errands are over.
 function errandPercent(c) {
     return c.total_seconds ? Math.min(99, Math.floor(100 * c.done_seconds / c.total_seconds)) : 99;
 }
+// Both are free time that runs while the bot is camped.
+function isAway(c) { return c.state === 'errands' || c.state === 'trip'; }
 function errandsOver(c) { return c.done_seconds >= c.total_seconds; }
 
 function campedTime(seconds) {
@@ -174,6 +176,9 @@ function contractText(c) {
         case 'errands':
             return errandsOver(c) ? 'errands done; call the bot in game to hear the rest'
                 : `on errands, ${errandPercent(c)}% done, about ${campedTime(c.total_seconds - c.done_seconds)} of camped time to go`;
+        case 'trip':
+            return errandsOver(c) ? 'back from its trip; call the bot in game to get its epic'
+                : `away to finish${c.turnin ? ` with ${c.turnin}` : ''}: ${errandPercent(c)}% done, about ${campedTime(c.total_seconds - c.done_seconds)} of camped time to go`;
         case 'ready':
             if (c.kind === 'ring') return 'needs its war: ^ring summon at Sentry Badain';
             return c.boss ? `needs ${c.boss}, in ${c.zone}` + (c.summon ? ` (^${c.kind} summon)` : '') : 'waits for its fight';
@@ -192,7 +197,7 @@ function epicRing(bot) {
     const c = epicOf(bot);
     if (!c) return { klass: '', attrs: '' };
     // At least a sliver, so that a bot that has just left can be told from one without a contract.
-    const fill = c.state === 'errands' ? ` style="--epic: ${Math.max(5, errandPercent(c))}%"` : '';
+    const fill = isAway(c) ? ` style="--epic: ${Math.max(5, errandPercent(c))}%"` : '';
     return { klass: `epic-ring epic-${c.state}`, attrs: `${fill} title="${escapeHtml('Epic: ' + contractText(c))}"` };
 }
 // ...and a word on the first contract that is still open. Finished ones stay quiet.
@@ -200,6 +205,7 @@ function contractNote(bot) {
     const c = (bot.contracts || []).find(x => x.state !== 'done');
     if (!c) return '';
     const word = c.state === 'errands' ? (errandsOver(c) ? 'errands done' : `errands ${errandPercent(c)}%`)
+               : c.state === 'trip' ? (errandsOver(c) ? 'back with its epic' : `away ${errandPercent(c)}%`)
                : c.state === 'ready' ? 'awaiting a fight' : 'can finish';
     const title = `${CONTRACT_NAME[c.kind]}: ${contractText(c)}`;
     return `<div class="contract-note ${c.state}" title="${escapeHtml(title)}">${c.kind === 'epic' ? '' : c.kind + ': '}${word}</div>`;
@@ -213,7 +219,7 @@ function renderContractLines(bot) {
         const items = c.state === 'done' ? contractItems(c) : [];
         const div = document.createElement('div');
         div.className = `contract-line ${c.state}`;
-        const bar = c.state === 'errands'
+        const bar = isAway(c)
             ? `<span class="errand-bar"><span style="width: ${errandPercent(c)}%"></span></span>` : '';
         const text = items.length
             ? items.map((i, n) => `<span class="contract-item" data-item="${n}">${escapeHtml(i.Name)}</span>`).join(' and ')

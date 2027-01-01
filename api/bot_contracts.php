@@ -15,7 +15,7 @@
 
 require_once __DIR__ . '/bot_vault.php';
 
-const CONTRACT_STATES = [0 => 'errands', 1 => 'ready', 2 => 'killed', 3 => 'done'];
+const CONTRACT_STATES = [0 => 'errands', 1 => 'ready', 2 => 'killed', 3 => 'done', 4 => 'trip'];
 
 // event id => kind, errand rule and its default in common/ruletypes.h
 const CONTRACT_EVENTS = [
@@ -107,13 +107,14 @@ function epic_contracts(int $owner_id, array $class_of): array {
     $stmt->execute([':cid' => $owner_id]);
     $rows = $stmt->fetchAll();
 
-    // Once one bot of a class is done, the others finish without the trip.
+    // Once one bot of a class is done, the others make that trip alone (state trip).
     $knows_way = [];
     foreach ($rows as $r) {
         if ((int) $r['state'] === 3) $knows_way[(int) $r['class']] = true;
     }
 
     $total = contract_rule_seconds('Bots:EpicErrandSeconds', 172800);
+    $trip_total = contract_rule_seconds('Bots:EpicTripSeconds', 21600);
     $out = [];
     foreach ($rows as $r) {
         $bot_id = (int) $r['bot_id'];
@@ -128,6 +129,7 @@ function epic_contracts(int $owner_id, array $class_of): array {
         }
         $c = ['kind' => 'epic', 'state' => $state];
         if ($state === 'errands') $c += contract_errands($r, $total);
+        if ($state === 'trip')    $c += contract_errands($r, $trip_total) + ['turnin' => $def['turnin_where'] ?? null];
         if ($state === 'ready')   $c += ['boss' => $r['boss'], 'zone' => $r['boss_zone'], 'summon' => (bool) $r['triggered']];
         if ($state === 'killed') {
             $trip = $def && (int) $def['turnin_npc_id'] && !isset($knows_way[$class]);
