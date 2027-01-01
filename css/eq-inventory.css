@@ -270,7 +270,8 @@
 
 /* --- Contracts: epic ring, roster words, header lines ----------------- */
 /* The ring sits outside the face: a faint track that fills with gold during
-   the errands, red while the bot waits for its player, whole gold when earned. */
+   the errands and the last trip, red while the bot waits for its player,
+   whole gold when earned. */
 .epic-ring::after {
     content: '';
     position: absolute;

@@ -77,8 +77,9 @@ is loaded.
 - **Contracts** — how far each bot is with its class epic (`^epic`), the 10th
   Coldain ring (`^ring`) and the last prayer shawl (`^shawl`). Read-only, and
   worded like `^epic list`. A ring around the portrait fills with gold during
-  the epic's errands, is red while the bot waits for its fight or its turn-in,
-  and is whole and gold once the epic is earned. The *Epics* line counts them;
+  the epic's errands, and again on the trip a bot makes alone to finish it. It
+  is red while the bot waits for its fight or its turn-in, and whole and gold
+  once the epic is earned. The *Epics* line counts them;
   click a count to see only those bots. The bot's header has one line per
   contract. Errand progress is worked out from when the bot was last saved in
   the world, so a bot that is in the world can be up to five minutes ahead.
